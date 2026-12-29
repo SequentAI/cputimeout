@@ -28,7 +28,7 @@ cputimeout --version
 Before it ends, `cputimeout` writes one line to `STATUS_FD` and exits 0:
 
 ```
-WHY KIND VALUE CPU_MS
+WHY KIND VALUE
 ```
 
 | `WHY` | meaning | `KIND VALUE` |
@@ -38,8 +38,7 @@ WHY KIND VALUE CPU_MS
 | `wall` | stopped at the wall-clock limit | the same, for the command |
 | `unstarted` | the command could not be started | `errno NUMBER` |
 
-`CPU_MS` is the CPU time counted at the last reading. A pipe that closes with
-no line means `cputimeout` itself was killed; the caller should then kill the
+A pipe that closes with no line means `cputimeout` itself was killed; the caller should then kill the
 process group. No line is written when the caller is gone. Wrong arguments
 exit 2 with a message.
 

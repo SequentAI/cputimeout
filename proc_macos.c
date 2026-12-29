@@ -52,9 +52,11 @@ void proc_list(struct pids *out) {
     for (bool added = true; added;) {
         added = false;
         for (size_t i = 0; i < found.len; i++) {
+            if (pids_has(out, found.at[i]))
+                continue;
             pid_t parent = parent_of(found.at[i]);
             if (!pids_has(&found, parent) || pids_has(out, parent))
-                added = pids_add(out, found.at[i]) || added;
+                added = pids_add(out, found.at[i]);
         }
     }
     free(found.at);

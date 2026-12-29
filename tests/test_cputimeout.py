@@ -1,4 +1,5 @@
-"""Tests of the built ./cputimeout through its command line and pipes."""
+"""Tests of the built ./cputimeout through its command line and pipes, and of
+the count it takes through tests/count_test."""
 
 import contextlib
 import os
@@ -16,6 +17,7 @@ from tree import SLOT, SLOTS
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
 PROGRAM = os.path.join(os.path.dirname(TESTS), "cputimeout")
+COUNT_TEST = os.path.join(TESTS, "count_test")
 LINUX = sys.platform == "linux"
 FAR = 600_000  # ms: a limit no test reaches
 # A process that ended unreaped used this little more than it could record.
@@ -27,7 +29,6 @@ class Status:
     why: str
     kind: str
     value: int
-    cpu_ms: int
 
 
 class Tree:
@@ -111,9 +112,9 @@ class Run:
         os.close(self.status)
         assert self.process.returncode == 0, self.process.returncode
         assert line.endswith("\n") and line.count("\n") == 1, line
-        why, kind, value, cpu_ms = line.split()
+        why, kind, value = line.split()
         return (
-            Status(why, kind, int(value), int(cpu_ms)),
+            Status(why, kind, int(value)),
             (usage.ru_utime + usage.ru_stime) * 1000,
         )
 
@@ -158,20 +159,16 @@ class CpuStop(Case):
             status, waited_ms = Run(tree.command, cpu_ms=limit_ms).finish()
         used_ms = tree.used_ms()
         print(
-            f"{shape} limit={limit_ms} hogs={load}: counted {status.cpu_ms},"
+            f"{shape} limit={limit_ms} hogs={load}:"
             f" tree recorded {used_ms:.0f}, wait4 {waited_ms:.0f}",
             file=sys.stderr,
         )
         self.assertEqual((status.why, status.value), ("cpu", signal.SIGKILL))
-        self.assertGreaterEqual(status.cpu_ms, limit_ms)
         self.assertGreaterEqual(used_ms, limit_ms - EXIT_MS)
         # Only Linux, where the program reaps every process of the tree, has
-        # all of it in wait4's total; elsewhere the records stand for it.
+        # all of it in wait4's total.
         if LINUX:
             self.assertGreaterEqual(waited_ms, limit_ms)
-            self.assertLessEqual(status.cpu_ms, waited_ms)
-        else:
-            self.assertLessEqual(status.cpu_ms, used_ms + EXIT_MS)
         if not load:
             self.assertLessEqual(used_ms, limit_ms + late_ms)
         self.assert_gone(tree)
@@ -198,6 +195,32 @@ class CpuStop(Case):
 
     def test_short_limit(self) -> None:
         self.check("fork_reap", 300, 50, 0)
+
+
+class Count(Case):
+    def test_never_exceeds_what_wait4_gives(self) -> None:
+        for shape, limit_ms in (
+            ("fork_reap_and_exit", FAR),
+            ("fork_reap", 1000),
+            ("orphan", 1000),
+            ("zombie", 1000),
+            ("unreaped", 1000),
+            ("four", 1000),
+        ):
+            with self.subTest(shape=shape):
+                tree = self.tree(shape)
+                output = subprocess.run(
+                    [COUNT_TEST, str(limit_ms), *tree.command],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout
+                counted, reaped = map(int, output.split())
+                # Linux reaps every process of the tree; elsewhere the orphaned
+                # ones are only in the tree's own records.
+                total = reaped if LINUX else max(reaped, tree.used_ms() + EXIT_MS)
+                self.assertLessEqual(counted, total)
+                self.assertGreaterEqual(counted, min(limit_ms, 280))
 
 
 class Ending(Case):
@@ -231,13 +254,6 @@ class Ending(Case):
         self.assertEqual((status.why, status.value), ("wall", signal.SIGKILL))
         self.assertGreaterEqual(time.monotonic() - run.started, 0.3)
         self.assertLess(time.monotonic() - run.started, 5)
-
-    def test_exit_counts_the_reaped_tree(self) -> None:
-        tree = self.tree("fork_reap_and_exit")
-        status, waited_ms = Run(tree.command).finish()
-        self.assertEqual((status.why, status.value), ("exited", 0))
-        self.assertGreaterEqual(status.cpu_ms, 280)
-        self.assertLessEqual(status.cpu_ms, waited_ms)
 
     def test_exit_leaves_nothing(self) -> None:
         tree = self.tree("leave")

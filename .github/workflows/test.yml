@@ -16,7 +16,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - run: make CFLAGS='-O2 -std=gnu11 -Wall -Wextra -Werror'
+      - run: make CFLAGS='-O2 -std=gnu11 -Wall -Wextra -Werror' cputimeout tests/count_test
       - run: ./cputimeout --version
       - run: make test
       - name: a build from a source archive says its commit

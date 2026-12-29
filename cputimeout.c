@@ -154,19 +154,17 @@ static bool caller_gone(int fd, int ms) {
     return poll(&caller, 1, ms) > 0 && read(fd, data, sizeof data) <= 0;
 }
 
-/* Watches until there is a reason to stop; [cpu_ms] gets the last count. */
-static enum end watch(const struct options *options, struct command *command,
-                      uint64_t *cpu_ms) {
+/* Watches until there is a reason to stop. */
+static enum end watch(const struct options *options, struct command *command) {
     uint64_t started = now_ms();
     struct pids live = {0};
     for (int wait_ms = 0;;) {
         if (caller_gone(options->caller_fd, wait_ms))
             return CALLER_GONE;
         reap(command);
-        *cpu_ms = cpu_used_ms(&live);
         if (command->ended)
             return EXITED;
-        if (*cpu_ms >= options->cpu_ms)
+        if (cpu_used_ms(&live) >= options->cpu_ms)
             return CPU_STOP;
         uint64_t elapsed = now_ms() - started;
         if (elapsed >= options->wall_ms)
@@ -196,13 +194,11 @@ static void stop(struct command *command) {
         command->ended = true;
 }
 
-/* The one line the caller gets: why it ended, the command's exit status (or
-   the errno that kept it from starting), and the CPU counted. */
-static int report(int fd, const char *why, const char *kind, int value,
-                  uint64_t cpu_ms) {
+/* The one line the caller gets: why it ended, and the command's exit status
+   or the errno that kept it from starting. */
+static int report(int fd, const char *why, const char *kind, int value) {
     signal(SIGPIPE, SIG_IGN);
-    return dprintf(fd, "%s %s %d %llu\n", why, kind, value,
-                   (unsigned long long)cpu_ms) < 0;
+    return dprintf(fd, "%s %s %d\n", why, kind, value) < 0;
 }
 
 int main(int argc, char **argv) {
@@ -218,14 +214,13 @@ int main(int argc, char **argv) {
     const char *missing = proc_init();
     if (missing) {
         fprintf(stderr, "cputimeout: this system lacks %s\n", missing);
-        return report(options.status_fd, "unstarted", "errno", ENOSYS, 0);
+        return report(options.status_fd, "unstarted", "errno", ENOSYS);
     }
     struct command command = {0};
     int error = start(&options, &command);
     if (error)
-        return report(options.status_fd, "unstarted", "errno", error, 0);
-    uint64_t cpu_ms = 0;
-    enum end end = watch(&options, &command, &cpu_ms);
+        return report(options.status_fd, "unstarted", "errno", error);
+    enum end end = watch(&options, &command);
     stop(&command);
     if (end == CALLER_GONE)
         return 1;
@@ -233,6 +228,5 @@ int main(int argc, char **argv) {
     return report(options.status_fd, end_names[end],
                   signalled ? "signal" : "exit",
                   signalled ? WTERMSIG(command.status)
-                            : WEXITSTATUS(command.status),
-                  cpu_ms);
+                            : WEXITSTATUS(command.status));
 }

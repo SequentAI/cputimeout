@@ -1,0 +1,25 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: make CFLAGS='-O2 -std=gnu11 -Wall -Wextra -Werror'
+      - run: ./cputimeout --version
+      - run: make test
+      - name: a build from a source archive says its commit
+        run: |
+          mkdir "$RUNNER_TEMP/archive"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/archive"
+          make -C "$RUNNER_TEMP/archive"
+          test "$("$RUNNER_TEMP/archive/cputimeout" --version)" = "cputimeout $(git rev-parse HEAD)"

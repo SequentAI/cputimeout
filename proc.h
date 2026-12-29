@@ -42,13 +42,13 @@ const char *proc_init(void);
    parent before its children. */
 void proc_list(struct pids *out);
 
-/* The CPU time, in ns, that [pid] used itself plus that of the children it has
-   reaped, whether or not it has been reaped itself; 0 when it is gone. */
-uint64_t proc_cpu_ns(pid_t pid);
+/* The CPU time, in ns, that the processes of [listed] used themselves plus that
+   of the children they have reaped, ended but unreaped ones included. */
+uint64_t proc_cpu_ns(const struct pids *listed);
 
-/* Whether a round of kills was the last one: [no_children] says this process
-   has no child left, [found_new] that the round killed a process for the first
-   time. */
-bool proc_stopped(bool no_children, bool found_new);
+/* Whether a round of kills over [listed] was the last one: [no_children] says
+   this process has no child left, [found_new] that the round killed a process
+   for the first time. */
+bool proc_stopped(const struct pids *listed, bool no_children, bool found_new);
 
 #endif

@@ -96,6 +96,16 @@ def unreaped(slots: Slots) -> None:
     spin(slots, 0)
 
 
+def discarded(slots: Slots) -> None:
+    """A child computes while its parent discards its children's statuses."""
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    ended, running = os.pipe()
+    fork(partial(spin, slots, 1, 0.3))
+    os.close(running)
+    os.read(ended, 1)
+    time.sleep(0.5)
+
+
 def four(slots: Slots) -> None:
     for slot in (1, 2, 3):
         fork(partial(spin, slots, slot))
@@ -136,6 +146,7 @@ SHAPES = {
         orphan,
         zombie,
         unreaped,
+        discarded,
         four,
         twice,
         escape,

@@ -29,7 +29,8 @@ struct options {
 
 struct command {
     pid_t pid;
-    int status; /* as waitpid gives it, once ended */
+    int failure_fd; /* says the errno when the exec failed */
+    int status;     /* as waitpid gives it, once ended */
     bool ended;
 };
 
@@ -81,8 +82,8 @@ static struct options parse(int argc, char **argv) {
     return options;
 }
 
-/* Starts the command in this process's group.  Returns 0, or the errno of
-   what kept it from starting. */
+/* Forks the command into this process's group, without waiting for its exec,
+   which may block.  Returns 0, or the errno of what kept it from forking. */
 static int start(const struct options *options, struct command *command) {
     int failure[2];
     if (pipe(failure) != 0)
@@ -102,12 +103,16 @@ static int start(const struct options *options, struct command *command) {
     }
     int error = command->pid < 0 ? errno : 0;
     close(failure[1]);
-    /* reads nothing when the exec closed the pipe */
-    if (command->pid > 0 &&
-        read(failure[0], &error, sizeof error) == sizeof error)
-        waitpid(command->pid, NULL, 0);
-    close(failure[0]);
+    command->failure_fd = failure[0];
     return error;
+}
+
+/* The errno of a failed exec, or 0.  Only for an ended command: no write end
+   of the pipe is open then, so this does not block. */
+static int exec_error(const struct command *command) {
+    int error;
+    return read(command->failure_fd, &error, sizeof error) == sizeof error ? error
+                                                                          : 0;
 }
 
 /* Reaps every child that has ended; true when no child is left. */
@@ -136,9 +141,7 @@ static uint64_t cpu_used_ms(struct pids *live) {
     getrusage(RUSAGE_CHILDREN, &reaped);
     uint64_t ns = timeval_ns(reaped.ru_utime) + timeval_ns(reaped.ru_stime);
     proc_list(live);
-    for (size_t i = 0; i < live->len; i++)
-        ns += proc_cpu_ns(live->at[i]);
-    return ns / 1000000u;
+    return (ns + proc_cpu_ns(live)) / 1000000u;
 }
 
 static uint64_t now_ms(void) {
@@ -185,7 +188,7 @@ static void stop(struct command *command) {
             kill(live.at[i], SIGKILL);
             found_new = pids_add(&killed, live.at[i]) || found_new;
         }
-        if (proc_stopped(reap(command), found_new))
+        if (proc_stopped(&live, reap(command), found_new))
             break;
         nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL);
     }
@@ -224,6 +227,9 @@ int main(int argc, char **argv) {
     stop(&command);
     if (end == CALLER_GONE)
         return 1;
+    error = exec_error(&command);
+    if (error)
+        return report(options.status_fd, "unstarted", "errno", error);
     bool signalled = WIFSIGNALED(command.status);
     return report(options.status_fd, end_names[end],
                   signalled ? "signal" : "exit",

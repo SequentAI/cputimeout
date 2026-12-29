@@ -10,8 +10,12 @@ PROC_Linux = proc_linux.c
 PROC_Darwin = proc_macos.c
 PROC = $(or $(PROC_$(UNAME)),$(error cputimeout builds on Linux and macOS, not $(UNAME)))
 
-cputimeout: cputimeout.c proc.h $(PROC)
+cputimeout: cputimeout.c proc.h $(PROC) commit.stamp
 	$(CC) $(CFLAGS) $(COMMIT_FLAG) cputimeout.c $(PROC) -o $@
+
+# rewritten, and so newer than the program, only when the commit changed
+commit.stamp: FORCE
+	@echo '$(COMMIT)' | cmp -s - $@ || echo '$(COMMIT)' > $@
 
 tests/count_test: tests/count_test.c cputimeout.c proc.h $(PROC)
 	$(CC) $(CFLAGS) tests/count_test.c $(PROC) -o $@
@@ -20,6 +24,8 @@ test: cputimeout tests/count_test
 	python3 tests/test_cputimeout.py -v
 
 clean:
-	rm -f cputimeout tests/count_test
+	rm -f cputimeout tests/count_test commit.stamp
 
-.PHONY: test clean
+FORCE:
+
+.PHONY: test clean FORCE

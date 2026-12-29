@@ -2,6 +2,7 @@
 the count it takes through tests/count_test."""
 
 import contextlib
+import fcntl
 import os
 import select
 import signal
@@ -255,6 +256,19 @@ class Ending(Case):
         self.assertGreaterEqual(time.monotonic() - run.started, 0.3)
         self.assertLess(time.monotonic() - run.started, 5)
 
+    def test_discarded_child_counts_once(self) -> None:
+        tree = self.tree("discarded")
+        status, _ = Run(tree.command, cpu_ms=500).finish()
+        self.assertEqual((status.why, status.kind, status.value), ("exited", "exit", 0))
+
+    @unittest.skipUnless(
+        os.environ.get("GITHUB_ACTIONS"), "needs a CI runner's passwordless sudo"
+    )
+    def test_waits_for_what_it_cannot_kill(self) -> None:
+        run = Run(["sh", "-c", "sudo -n sleep 2 & sleep 0.5"])
+        self.assertEqual(run.finish()[0].why, "exited")
+        self.assertGreaterEqual(time.monotonic() - run.started, 1.9)
+
     def test_exit_leaves_nothing(self) -> None:
         tree = self.tree("leave")
         self.assertEqual(Run(tree.command).finish()[0].why, "exited")
@@ -274,6 +288,39 @@ class Ending(Case):
             os.close(fd)
         self.assertEqual(result.returncode, 2)
         self.assertIn("leader of a process group", result.stderr)
+
+
+@unittest.skipUnless(LINUX, "holds up the exec with a Linux file lease")
+class SlowStart(Case):
+    """The command's exec blocks, as on a stalled network file system."""
+
+    F_SETLEASE = 1024
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.command = os.path.join(self.directory, "held")
+        with open(self.command, "w") as file:
+            file.write("#!/bin/sh\n")
+        os.chmod(self.command, 0o755)
+        # the lease holder is told of the exec by SIGIO, and keeps the lease
+        self.addCleanup(signal.signal, signal.SIGIO, signal.getsignal(signal.SIGIO))
+        signal.signal(signal.SIGIO, signal.SIG_IGN)
+        held = os.open(self.command, os.O_RDONLY)
+        self.addCleanup(os.close, held)
+        fcntl.fcntl(held, self.F_SETLEASE, fcntl.F_WRLCK)
+
+    def test_wall_stop(self) -> None:
+        run = Run([self.command], wall_ms=300)
+        status, _ = run.finish()
+        self.assertEqual((status.why, status.value), ("wall", signal.SIGKILL))
+
+    def test_caller_gone(self) -> None:
+        run = Run([self.command])
+        time.sleep(0.1)
+        os.close(run.caller)
+        self.assertEqual(run.read_status(timeout=5), b"")
+        os.close(run.status)
+        self.assertEqual(run.process.wait(), 1)
 
 
 class CallerKilled(Case):

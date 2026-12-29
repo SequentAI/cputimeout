@@ -249,6 +249,7 @@ class Ending(Case):
         status_read, status_write = os.pipe()
         result = subprocess.run(
             [PROGRAM, "1", "1", str(caller_read), str(status_write), "true"],
+            check=False,
             pass_fds=(caller_read, status_write),
             capture_output=True,
             text=True,
@@ -268,7 +269,7 @@ class CallerKilled(Case):
         ready_read, ready_write = os.pipe()
         caller = os.fork()
         if caller == 0:
-            run = Run(tree.command)  # held: it owns the pipes
+            _run = Run(tree.command)  # held: it owns the pipes
             os.write(ready_write, b"x")
             while True:
                 signal.pause()

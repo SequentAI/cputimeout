@@ -65,6 +65,8 @@ A stop kills the processes one by one, then reaps the command.
 
 - If `cputimeout` itself is killed, the caller's kill of the process group does
   not reach a child that has left the group: it survives.
+- A process that takes another user's identity (setuid) cannot be killed, and
+  `cputimeout` waits until it ends.
 - The CPU time of a child whose parent ignores `SIGCHLD` is lost when the child
   ends, as it is for `getrusage`.
 

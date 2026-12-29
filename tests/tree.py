@@ -12,6 +12,7 @@ import struct
 import sys
 import time
 from collections.abc import Callable
+from functools import partial
 
 SLOT = struct.Struct("qq")
 SLOTS = 256
@@ -58,13 +59,13 @@ def fork(body: Callable[[], None]) -> int:
 def fork_reap(slots: Slots) -> None:
     """Forks one child after another, reaping each."""
     for slot in itertools.count(1):
-        slots.reap(slot, fork(lambda: spin(slots, slot, 0.1)))
+        slots.reap(slot, fork(partial(spin, slots, slot, 0.1)))
         slots.record(0)
 
 
 def fork_reap_and_exit(slots: Slots) -> None:
     for slot in (1, 2, 3):
-        slots.reap(slot, fork(lambda: spin(slots, slot, 0.1)))
+        slots.reap(slot, fork(partial(spin, slots, slot, 0.1)))
     slots.record(0)
 
 
@@ -88,7 +89,7 @@ def unreaped(slots: Slots) -> None:
     """Children compute one after another and end; none is reaped."""
     for slot in (1, 2, 3, 4):
         ended, running = os.pipe()
-        fork(lambda: spin(slots, slot, 0.15))
+        fork(partial(spin, slots, slot, 0.15))
         os.close(running)
         os.read(ended, 1)  # at the end of the child
         os.close(ended)
@@ -97,7 +98,7 @@ def unreaped(slots: Slots) -> None:
 
 def four(slots: Slots) -> None:
     for slot in (1, 2, 3):
-        fork(lambda: spin(slots, slot))
+        fork(partial(spin, slots, slot))
     spin(slots, 0)
 
 

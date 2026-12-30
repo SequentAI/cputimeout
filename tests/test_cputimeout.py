@@ -53,13 +53,13 @@ class Report:
         )
 
 
-def read_to_end(fd: int, what: str) -> bytes:
+def read_to_end(fd: int, what: str, timeout_s: float = DEADLINE_S) -> bytes:
     data = b""
-    deadline = time.monotonic() + DEADLINE_S
+    deadline = time.monotonic() + timeout_s
     while True:
         ready, _, _ = select.select([fd], [], [], max(0.0, deadline - time.monotonic()))
         if not ready:
-            raise AssertionError(f"{what} is still open after {DEADLINE_S} s")
+            raise AssertionError(f"{what} is still open after {timeout_s} s")
         chunk = os.read(fd, 4096)
         if not chunk:
             return data
@@ -136,8 +136,10 @@ def started(
                 if run.caller >= 0:
                     os.close(run.caller)
                     run.caller = -1
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    process.wait(timeout=10)
+                # the pipe closes as the program ends; unreaped, it still
+                # holds its group's ID
+                with contextlib.suppress(AssertionError):
+                    read_to_end(status_r, "the status pipe", timeout_s=10)
                 kill_group(process.pid)
                 process.wait()
             for fd in (run.caller, status_r, life_r):

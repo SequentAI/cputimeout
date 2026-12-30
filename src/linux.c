@@ -124,7 +124,7 @@ static void add_children(struct pid_list *list, pid_t pid)
         }
         int child;
         while (fscanf(file, "%d", &child) == 1)
-            pid_list_add(list, child, pid);
+            pid_list_add(list, (struct listed_pid){.pid = child, .parent = pid});
         fclose(file);
     }
     closedir(threads);

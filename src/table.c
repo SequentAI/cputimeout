@@ -38,9 +38,9 @@ uint64_t table_total(const struct table *table)
     return total;
 }
 
-void pid_list_add(struct pid_list *list, pid_t pid, pid_t parent)
+void pid_list_add(struct pid_list *list, struct listed_pid item)
 {
     if (list->n == list->cap)
         list->items = grown(list->items, &list->cap, sizeof *list->items);
-    list->items[list->n++] = (struct listed_pid){.pid = pid, .parent = parent};
+    list->items[list->n++] = item;
 }

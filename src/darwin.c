@@ -41,7 +41,15 @@ static uint64_t start_of(const struct proc_bsdinfo *info)
 static void add_listed(struct pid_list *list, int count, pid_t parent)
 {
     for (int i = 0; i < count; i++)
-        pid_list_add(list, listed[i], parent);
+        pid_list_add(list, (struct listed_pid){.pid = listed[i], .parent = parent});
+}
+
+/* A queued pid may since have gone to an unrelated process. */
+static bool still_listed(const struct proc_bsdinfo *info, struct listed_pid queued)
+{
+    if (queued.start)
+        return start_of(info) == queued.start;
+    return (pid_t)info->pbi_ppid == queued.parent || (pid_t)info->pbi_pgid == getpid();
 }
 
 /* Visits the queued processes and, through the queue, their descendants. */
@@ -50,10 +58,7 @@ static void walk(struct table *table, struct pid_list *queue)
     for (size_t i = 0; i < queue->n; i++) {
         pid_t pid = queue->items[i].pid;
         struct proc_bsdinfo info;
-        /* a listed pid may since have gone to an unrelated process */
-        if (pid == getpid() || !read_info(pid, &info) ||
-            ((pid_t)info.pbi_ppid != queue->items[i].parent &&
-             (pid_t)info.pbi_pgid != getpid()))
+        if (pid == getpid() || !read_info(pid, &info) || !still_listed(&info, queue->items[i]))
             continue;
         struct seen *entry = table_visit(table, pid, start_of(&info));
         if (!entry)
@@ -86,12 +91,10 @@ uint64_t platform_read(struct table *table)
     /* processes seen earlier that left the group and lost their parent */
     for (size_t i = 0; i < table->n; i++) {
         struct seen entry = table->seen[i];
-        struct proc_bsdinfo info;
-        if (entry.reading == table->reading || !read_info(entry.pid, &info) ||
-            start_of(&info) != entry.start)
+        if (entry.reading == table->reading)
             continue;
         queue.n = 0;
-        pid_list_add(&queue, entry.pid, (pid_t)info.pbi_ppid);
+        pid_list_add(&queue, (struct listed_pid){.pid = entry.pid, .start = entry.start});
         walk(table, &queue);
     }
     return 0;

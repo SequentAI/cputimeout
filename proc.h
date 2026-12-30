@@ -1,5 +1,4 @@
-/* What the operating system says about the processes below this one.
-   proc_linux.c and proc_macos.c implement it. */
+/* The processes below this one and the CPU time they use. */
 #ifndef CPUTIMEOUT_PROC_H
 #define CPUTIMEOUT_PROC_H
 
@@ -34,23 +33,47 @@ static inline bool pids_add(struct pids *pids, pid_t pid) {
     return true;
 }
 
+/* How often the processes are read.  macOS reports too little of a reaped
+   child to make up for a longer wait. */
+#ifdef __APPLE__
+enum { POLL_MS = 5 };
+#else
+enum { POLL_MS = 20 };
+#endif
+
+/* What the system says of one process. */
+struct usage {
+    pid_t pid, parent;
+    uint64_t started; /* tells it from a later process with its pid */
+    bool zombie;
+    bool discards; /* it has its children reaped for it, as they end */
+    uint64_t own_ns;
+    /* the least and the most the children it has reaped can have used */
+    uint64_t reaped_min_ns, reaped_max_ns;
+};
+
+/* proc_linux.c and proc_macos.c implement these. */
+
 /* Prepares to account for every process below this one.  Returns NULL, or
    names what the system lacks. */
 const char *proc_init(void);
 
-/* Replaces [out] with the processes to count and to stop, not this one, every
-   parent before its children. */
+/* Replaces [out] with the processes to count, not this one, every parent before
+   its children. */
 void proc_list(struct pids *out);
 
-/* The CPU time, in ns, that the processes of [listed] used themselves plus that
-   of the children they have reaped, ended but unreaped ones included.  Where
-   the system's child times cannot be trusted, it is what every process listed
-   so far used itself. */
-uint64_t proc_cpu_ns(const struct pids *listed);
+/* Replaces [out] with the processes a stop has to end. */
+void proc_list_stop(struct pids *out);
 
-/* Whether a round of kills over [listed] was the last one: [no_children] says
-   this process has no child left, [found_new] that the round killed a process
-   for the first time. */
-bool proc_stopped(const struct pids *listed, bool no_children, bool found_new);
+/* Fills [out] for [pid], ended but unreaped ones included; false when it is
+   gone. */
+bool proc_read(pid_t pid, struct usage *out);
+
+/* Whether [pid] has not ended, whoever it belongs to. */
+bool proc_running(pid_t pid);
+
+/* count.c: the CPU time, in ns, that the processes of [listed] used themselves
+   plus that of the children they have reaped. */
+uint64_t count_cpu_ns(const struct pids *listed);
 
 #endif

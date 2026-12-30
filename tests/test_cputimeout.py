@@ -73,7 +73,11 @@ class Run:
     """cputimeout started as its caller would start it."""
 
     def __init__(
-        self, command: list[str], cpu_ms: int = FAR, wall_ms: int = FAR
+        self,
+        command: list[str],
+        cpu_ms: int = FAR,
+        wall_ms: int = FAR,
+        own_session: bool = True,
     ) -> None:
         caller_read, self.caller = os.pipe()
         self.status, status_write = os.pipe()
@@ -88,7 +92,8 @@ class Run:
                 *command,
             ],
             pass_fds=(caller_read, status_write),
-            start_new_session=True,
+            start_new_session=own_session,
+            process_group=None if own_session else 0,
         )
         os.close(caller_read)
         os.close(status_write)
@@ -197,6 +202,13 @@ class CpuStop(Case):
     def test_short_limit(self) -> None:
         self.check("fork_reap", 300, 50, 0)
 
+    def test_short_lived_children(self) -> None:
+        # macOS counts half of what it cannot be sure of
+        self.check("short_workers", 500, 50 if LINUX else 550, 0)
+
+    def test_beside_a_child_that_discards_its_own(self) -> None:
+        self.check("discards_beside", 1000, 50, 0)
+
 
 class Count(Case):
     def test_never_exceeds_what_wait4_gives(self) -> None:
@@ -261,11 +273,18 @@ class Ending(Case):
         status, _ = Run(tree.command, cpu_ms=500).finish()
         self.assertEqual((status.why, status.kind, status.value), ("exited", "exit", 0))
 
-    def test_discarding_child_leaves_the_limit(self) -> None:
-        tree = self.tree("discards_beside")
-        status, _ = Run(tree.command, cpu_ms=1000, wall_ms=30_000).finish()
-        self.assertEqual(status.why, "cpu")
-        self.assert_gone(tree)
+    def test_briefly_discarded_child_counts_once(self) -> None:
+        tree = self.tree("discards_briefly")
+        status, _ = Run(tree.command, cpu_ms=500).finish()
+        self.assertEqual((status.why, status.kind, status.value), ("exited", "exit", 0))
+
+    def test_stops_others_in_the_group(self) -> None:
+        # not one of the command's: the caller's own, put in the group
+        run = Run(["sleep", "30"], wall_ms=500, own_session=False)
+        other = subprocess.Popen(["sleep", "30"], process_group=run.process.pid)
+        self.addCleanup(other.kill)
+        self.assertEqual(run.finish()[0].why, "wall")
+        self.assertEqual(other.wait(timeout=5), -signal.SIGKILL)
 
     @unittest.skipUnless(
         os.environ.get("GITHUB_ACTIONS"), "needs a CI runner's passwordless sudo"

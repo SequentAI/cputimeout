@@ -56,11 +56,16 @@ def fork(body: Callable[[], None]) -> int:
     return pid
 
 
-def fork_reap(slots: Slots) -> None:
+def fork_reap(slots: Slots, seconds: float = 0.1) -> None:
     """Forks one child after another, reaping each."""
     for slot in itertools.count(1):
-        slots.reap(slot, fork(partial(spin, slots, slot, 0.1)))
+        slots.reap(slot, fork(partial(spin, slots, slot, seconds)))
         slots.record(0)
+
+
+def short_workers(slots: Slots) -> None:
+    """Children that live about as long as one interval between readings."""
+    fork_reap(slots, 0.01)
 
 
 def fork_reap_and_exit(slots: Slots) -> None:
@@ -118,6 +123,26 @@ def discards_beside(slots: Slots) -> None:
     fork_reap(slots)
 
 
+def discards_briefly(slots: Slots) -> None:
+    """A parent discards only the moment in which its child ends."""
+    done, computing = os.pipe()
+    ending, end = os.pipe()
+
+    def child() -> None:
+        spin(slots, 1, 0.3)
+        os.write(computing, b"x")
+        os.read(ending, 1)
+
+    fork(child)
+    os.close(computing)
+    os.read(done, 1)
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    os.write(end, b"x")
+    os.read(done, 1)  # at the end of the child
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    time.sleep(0.5)
+
+
 def four(slots: Slots) -> None:
     for slot in (1, 2, 3):
         fork(partial(spin, slots, slot))
@@ -155,11 +180,13 @@ SHAPES = {
     for shape in (
         fork_reap,
         fork_reap_and_exit,
+        short_workers,
         orphan,
         zombie,
         unreaped,
         discarded,
         discards_beside,
+        discards_briefly,
         four,
         twice,
         escape,

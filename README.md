@@ -44,19 +44,31 @@ exit 2 with a message.
 
 ## How it counts and stops
 
-Every 20 ms it adds up the user and system time of each process below it and of
-the children that process has reaped, each parent before its children. A
-process that has ended but has not been reaped counts like a running one. A
-stop can therefore come late, by what the running processes use between two
-readings and by what is lost as follows. It is never early, save for one case
-on macOS below.
+Every 20 ms (5 ms on macOS) it adds up the user and system time of each process
+below it and of the children that process has reaped, each parent before its
+children. A process that has ended but has not been reaped counts like a running
+one. What was last read of a child that has gone is counted towards its parent
+where that is more than the system reports for reaped children. A stop can
+therefore come late, by what the running processes use between two readings and
+by what the system's figure for reaped children leaves out, as follows, but
+never early.
 
-Linux gives the time of reaped children in whole clock ticks (10 ms), user and
-system time apart. What was last read of a child that has gone is counted where
-that is more. The rest can hide up to two ticks (20 ms) for each live process
-that has reaped children, so with many of them a stop can come much later.
+- **Linux** gives that figure in whole clock ticks (10 ms), user and system time
+  apart. What is left out can hide up to two ticks (20 ms) for each live process
+  that has reaped children, so with many of them a stop can come much later.
+- **macOS** adds a child to its parent's figure twice when the parent ignores
+  `SIGCHLD` or sets `SA_NOCLDWAIT`, even for a moment between two readings, so
+  only half of the figure is sure. The count takes that half, or what was read
+  of the children before they ended where that is more. So what a child used
+  after its last reading, and children that start and end between two readings,
+  may be missed, and with many of them a stop can come at up to twice the limit.
+  For a parent seen to discard, and those above it, the figure counts for
+  nothing, so there what was not read is lost. Only processes that discard their
+  children inside one another, each too briefly to be seen, could make a stop
+  early.
 
-A stop kills the processes one by one, then reaps the command.
+A stop kills, one by one, every other process of the group and every
+descendant, then reaps the command.
 
 - **Linux**: `cputimeout` makes itself the reaper of orphaned descendants
   (`PR_SET_CHILD_SUBREAPER`), so none can get away from it, whatever group it
@@ -65,13 +77,6 @@ A stop kills the processes one by one, then reaps the command.
 - **macOS** has no such reaper. It finds its descendants and the members of its
   group. A process that has both left the group and lost its parent is neither
   counted nor stopped, and the CPU time of an orphan is lost once it ends.
-  macOS counts a child twice when its parent ignores `SIGCHLD` or sets
-  `SA_NOCLDWAIT`. Once `cputimeout` sees such a parent, it counts each
-  process's own time as last read, ended ones included, and no child times.
-  Lost then is what a process used after its last reading, and all of one that
-  starts and ends between two readings. A parent that discards its children
-  only between two readings is not seen: what they used counts twice, and a
-  stop can be early.
 
 ## Limits
 
@@ -79,8 +84,9 @@ A stop kills the processes one by one, then reaps the command.
   not reach a child that has left the group: it survives.
 - A process that takes another user's identity (setuid) cannot be killed, and
   `cputimeout` waits until it ends.
-- The CPU time of a child whose parent ignores `SIGCHLD` is lost when the child
-  ends, as it is for `getrusage`; on Linux up to two ticks of it can count.
+- The CPU time of a child whose parent ignores `SIGCHLD` is not in what the
+  system reports for reaped children on Linux, as for `getrusage`: it counts as
+  far as two ticks.
 
 ## Building and testing
 

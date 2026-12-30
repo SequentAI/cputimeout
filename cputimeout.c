@@ -19,8 +19,6 @@
 #define CPUTIMEOUT_COMMIT "$Format:%H$"
 #endif
 
-enum { POLL_MS = 20 };
-
 struct options {
     uint64_t cpu_ms, wall_ms;
     int caller_fd, status_fd;
@@ -141,7 +139,7 @@ static uint64_t cpu_used_ms(struct pids *live) {
     getrusage(RUSAGE_CHILDREN, &reaped);
     uint64_t ns = timeval_ns(reaped.ru_utime) + timeval_ns(reaped.ru_stime);
     proc_list(live);
-    return (ns + proc_cpu_ns(live)) / 1000000u;
+    return (ns + count_cpu_ns(live)) / 1000000u;
 }
 
 static uint64_t now_ms(void) {
@@ -177,19 +175,30 @@ static enum end watch(const struct options *options, struct command *command) {
     }
 }
 
+static bool any_running(const struct pids *listed) {
+    for (size_t i = 0; i < listed->len; i++)
+        if (proc_running(listed->at[i]))
+            return true;
+    return false;
+}
+
 /* Kills, one by one, everything the command left or still runs, and reaps the
    command.  Never the group as a whole: this process is in it. */
 static void stop(struct command *command) {
     struct pids live = {0}, killed = {0};
-    for (;;) {
-        proc_list(&live);
+    /* Done when a round finds nothing running and nothing new, and its list is
+       empty or was taken after all had been seen to end. */
+    for (bool quiet_before = false;;) {
+        proc_list_stop(&live);
         bool found_new = false;
         for (size_t i = 0; i < live.len; i++) {
             kill(live.at[i], SIGKILL);
             found_new = pids_add(&killed, live.at[i]) || found_new;
         }
-        if (proc_stopped(&live, reap(command), found_new))
+        bool quiet = reap(command) && !any_running(&live);
+        if (quiet && !found_new && (quiet_before || !live.len))
             break;
+        quiet_before = quiet;
         nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL);
     }
     if (!command->ended &&

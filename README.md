@@ -1,7 +1,8 @@
 # cputimeout
 
-Run a command and stop it, and everything it forks, on CPU time. Nothing it
-started outlives its caller. For Linux and macOS.
+Run a command and stop it, and everything it forks, on CPU time. When the
+caller dies, what the command started is stopped too, within the
+[limits](#limits). For Linux and macOS.
 
 ```
 cputimeout CPU_MS WALL_MS CALLER_FD STATUS_FD COMMAND [ARG...]

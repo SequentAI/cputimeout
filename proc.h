@@ -34,12 +34,13 @@ static inline bool pids_add(struct pids *pids, pid_t pid) {
 }
 
 /* How often the processes are read, and how the systems differ in what is
-   counted: macOS reports too little of a reaped child to make up for a longer
-   wait, and may add one to its figure twice; on Linux the orphans come here. */
+   counted: macOS may add a reaped child to its parent's figure twice, so that
+   only half of it is sure, too little to make up for a longer wait; on Linux
+   the orphans come here. */
 #ifdef __APPLE__
-enum { POLL_MS = 5, ORPHANS_COME_HERE = 0, FIGURES_MAY_DOUBLE = 1 };
+enum { POLL_MS = 5, ORPHANS_COME_HERE = 0, FIGURES_ARE_HALVED = 1 };
 #else
-enum { POLL_MS = 20, ORPHANS_COME_HERE = 1, FIGURES_MAY_DOUBLE = 0 };
+enum { POLL_MS = 20, ORPHANS_COME_HERE = 1, FIGURES_ARE_HALVED = 0 };
 #endif
 
 /* What the system says of one process. */
@@ -47,7 +48,6 @@ struct usage {
     pid_t pid, parent;
     uint64_t started; /* tells it from a later process with its pid */
     bool zombie;
-    bool discards; /* it has its children reaped for it, as they end */
     uint64_t own_ns;
     /* the least and the most the children it has reaped can have used */
     uint64_t reaped_min_ns, reaped_max_ns;

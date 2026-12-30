@@ -50,27 +50,24 @@ children. A process that has ended but has not been reaped counts like a running
 one. What was last read of a child that has gone is counted towards its parent
 where that is more than the system reports for reaped children. A stop can
 therefore come late, by what the running processes use between two readings and
-by what the system's figure for reaped children leaves out, as follows, but not
-early.
+by what the system's figure for reaped children leaves out, as follows. It does
+not come early, but for one case on macOS below.
 
 - **Linux** gives that figure in whole clock ticks (10 ms), user and system time
   apart. What is left out can hide up to two ticks (20 ms) for each live process
   that has reaped children, so with many of them a stop can come much later.
 - **macOS** adds a child to its parent's figure twice when the parent ignores
   `SIGCHLD` or sets `SA_NOCLDWAIT`, even for a moment between two readings, so
-  only half of the figure is sure. The count takes half of what the figure grows
-  by, or what was read of the children before they ended where that is more. A
-  process that has gone counts for the nearest one above it that is left. So
-  what a child used after its last reading, and children that start and end
-  between two readings, may be missed, and with many of them a stop can come at
-  up to twice the limit.
+  only half of the figure is sure. The count takes what was read of the children
+  before they ended, and half of what the figure grows by beyond that. A process
+  that has gone counts for the nearest one above it that is left. So what a
+  child used after its last reading, and children that start and end between two
+  readings, may count at half only, and with many of them a stop can come at up
+  to twice the limit.
 
-  Where one process discards inside another that discards too, even half can be
-  too much. Only what was read then counts, for a process seen to discard, for
-  one with a child gone that was, and for one whose figure grows by more than
-  its children can have used. What no reading sees can still make a stop early:
-  discards inside one another, each too brief to be seen, by at most half of
-  what all processors can run between two readings, each time.
+  Children ignored inside one another, by a process that ignores `SIGCHLD` below
+  another that does, are counted more than once even so, and a stop can then
+  come early.
 
 A stop kills, one by one, every other process of the group and every
 descendant, then reaps the command.

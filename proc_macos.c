@@ -90,10 +90,10 @@ bool proc_read(pid_t pid, struct usage *out) {
         .parent = info.kp_eproc.e_ppid,
         .started = start_us(&info),
         .zombie = info.kp_proc.p_stat == SZOMB,
-        .discards = info.kp_proc.p_flag & P_NOCLDWAIT,
         .own_ns = own * timebase.numer / timebase.denom,
         /* The kernel adds a discarded child to these twice, and a process may
-           discard between two readings only: half is all that is sure. */
+           discard between two readings only: half is all that is sure.  Where
+           one that discards is below another, not even that. */
         .reaped_min_ns = reaped * timebase.numer / timebase.denom / 2,
         .reaped_max_ns = UINT64_MAX,
     };

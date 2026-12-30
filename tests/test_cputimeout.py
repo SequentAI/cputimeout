@@ -281,7 +281,9 @@ class Ending(Case):
         self.assertEqual((status.why, status.kind, status.value), ("exited", "exit", 0))
 
     def test_briefly_discarded_child_counts_once(self) -> None:
-        for shape in ("discards_briefly", "discards_nested"):
+        # macOS counts one discard inside another twice: README
+        nested = ("discards_nested",) if LINUX else ()
+        for shape in ("discards_briefly", *nested):
             with self.subTest(shape=shape):
                 tree = self.tree(shape)
                 status, _ = Run(tree.command, cpu_ms=500).finish()

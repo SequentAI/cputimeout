@@ -90,3 +90,7 @@ makes a stop later, since `cputimeout` waits for a processor too.
   after a check of their start time, the group's members right after listing
   them. Either could in principle hit a reused process ID, if the system went
   through all its IDs in between.
+
+## License
+
+[BSD 3-Clause](LICENSE).

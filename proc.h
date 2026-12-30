@@ -43,7 +43,9 @@ const char *proc_init(void);
 void proc_list(struct pids *out);
 
 /* The CPU time, in ns, that the processes of [listed] used themselves plus that
-   of the children they have reaped, ended but unreaped ones included. */
+   of the children they have reaped, ended but unreaped ones included.  Where
+   the system's child times cannot be trusted, it is what every process listed
+   so far used itself. */
 uint64_t proc_cpu_ns(const struct pids *listed);
 
 /* Whether a round of kills over [listed] was the last one: [no_children] says

@@ -106,6 +106,18 @@ def discarded(slots: Slots) -> None:
     time.sleep(0.5)
 
 
+def discards_beside(slots: Slots) -> None:
+    """One child discards its children's statuses while its parent forks and
+    reaps."""
+
+    def discarder() -> None:
+        signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+        wait_for_ever(slots, SLOTS - 1)
+
+    fork(discarder)
+    fork_reap(slots)
+
+
 def four(slots: Slots) -> None:
     for slot in (1, 2, 3):
         fork(partial(spin, slots, slot))
@@ -147,6 +159,7 @@ SHAPES = {
         zombie,
         unreaped,
         discarded,
+        discards_beside,
         four,
         twice,
         escape,

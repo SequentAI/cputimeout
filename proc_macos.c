@@ -76,10 +76,35 @@ static bool any_discards_children(const struct pids *listed) {
     return false;
 }
 
+/* What a process seen so far used itself, as last read. */
+struct own {
+    pid_t pid;
+    uint64_t started, ticks;
+};
+
+static struct own *seen;
+static size_t seen_len;
+
+/* Keeps the own time [usage] says of [pid]; a reused pid started at another
+   time. */
+static void remember(pid_t pid, const struct rusage_info_v2 *usage) {
+    size_t i = 0;
+    while (i < seen_len && (seen[i].pid != pid ||
+                            seen[i].started != usage->ri_proc_start_abstime))
+        i++;
+    if (i == seen_len) {
+        seen = realloc(seen, ++seen_len * sizeof *seen);
+        if (!seen)
+            abort();
+        seen[i] = (struct own){pid, usage->ri_proc_start_abstime, 0};
+    }
+    seen[i].ticks = usage->ri_user_time + usage->ri_system_time;
+}
+
 uint64_t proc_cpu_ns(const struct pids *listed) {
     /* The kernel adds a child that such a process discards to its child times
        twice, and they pass on to its parent with the rest.  So once one is
-       seen, no child times count. */
+       seen, the count is each process's own time, ended ones included. */
     static bool doubled;
     doubled = doubled || any_discards_children(listed);
     uint64_t ticks = 0; /* Mach time units, not ns */
@@ -88,22 +113,35 @@ uint64_t proc_cpu_ns(const struct pids *listed) {
         if (proc_pid_rusage(listed->at[i], RUSAGE_INFO_V2,
                             (rusage_info_t *)&usage) != 0)
             continue;
-        ticks += usage.ri_user_time + usage.ri_system_time;
-        if (!doubled)
-            ticks += usage.ri_child_user_time + usage.ri_child_system_time;
+        remember(listed->at[i], &usage);
+        ticks += usage.ri_user_time + usage.ri_system_time +
+                 usage.ri_child_user_time + usage.ri_child_system_time;
+    }
+    if (doubled) {
+        ticks = 0;
+        for (size_t i = 0; i < seen_len; i++)
+            ticks += seen[i].ticks;
     }
     return ticks * timebase.numer / timebase.denom;
 }
 
-/* A process that left the group and lost its parent cannot be found, so the
-   stop ends when every process still listed has ended and was killed before. */
-bool proc_stopped(const struct pids *listed, bool no_children, bool found_new) {
-    (void)no_children;
-    if (found_new)
-        return false;
+static bool all_ended(const struct pids *listed) {
     struct kinfo_proc info;
     for (size_t i = 0; i < listed->len; i++)
         if (process(listed->at[i], &info) && info.kp_proc.p_stat != SZOMB)
             return false;
     return true;
+}
+
+/* A process that left the group and lost its parent cannot be found, so the
+   stop ends once every process listed has ended.  That has to hold twice in a
+   row: the second list is then taken after all were seen to have ended, and
+   shows what one of them forked just before. */
+bool proc_stopped(const struct pids *listed, bool no_children, bool found_new) {
+    (void)no_children;
+    static bool ended_before;
+    bool ended = all_ended(listed);
+    bool stopped = ended && ended_before && !found_new;
+    ended_before = ended;
+    return stopped;
 }

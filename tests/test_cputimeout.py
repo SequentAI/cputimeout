@@ -261,6 +261,12 @@ class Ending(Case):
         status, _ = Run(tree.command, cpu_ms=500).finish()
         self.assertEqual((status.why, status.kind, status.value), ("exited", "exit", 0))
 
+    def test_discarding_child_leaves_the_limit(self) -> None:
+        tree = self.tree("discards_beside")
+        status, _ = Run(tree.command, cpu_ms=1000, wall_ms=30_000).finish()
+        self.assertEqual(status.why, "cpu")
+        self.assert_gone(tree)
+
     @unittest.skipUnless(
         os.environ.get("GITHUB_ACTIONS"), "needs a CI runner's passwordless sudo"
     )

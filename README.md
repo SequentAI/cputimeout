@@ -48,7 +48,8 @@ Every 20 ms it adds up the user and system time of each process below it and of
 the children that process has reaped, each parent before its children. A
 process that has ended but has not been reaped counts like a running one. A
 stop can therefore come late, by what the running processes use between two
-readings and by what is lost as follows, but never early.
+readings and by what is lost as follows. It is never early, save for one case
+on macOS below.
 
 Linux gives the time of reaped children in whole clock ticks (10 ms), user and
 system time apart. What was last read of a child that has gone is counted where
@@ -65,9 +66,12 @@ A stop kills the processes one by one, then reaps the command.
   group. A process that has both left the group and lost its parent is neither
   counted nor stopped, and the CPU time of an orphan is lost once it ends.
   macOS counts a child twice when its parent ignores `SIGCHLD` or sets
-  `SA_NOCLDWAIT`. Once `cputimeout` sees such a parent, it no longer counts the
-  time of any reaped children, only that of the processes it can still see. A
-  parent that does this only between two readings is not seen.
+  `SA_NOCLDWAIT`. Once `cputimeout` sees such a parent, it counts each
+  process's own time as last read, ended ones included, and no child times.
+  Lost then is what a process used after its last reading, and all of one that
+  starts and ends between two readings. A parent that discards its children
+  only between two readings is not seen: what they used counts twice, and a
+  stop can be early.
 
 ## Limits
 

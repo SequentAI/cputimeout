@@ -66,7 +66,14 @@ void proc_list(struct pids *out) {
     free(found.at);
 }
 
-void proc_list_stop(struct pids *out) { proc_list(out); }
+/* proc_list gives them all */
+void proc_add_group(struct pids *out) { (void)out; }
+
+/* sysctl's, which unlike proc_pid_rusage answers for every process */
+static uint64_t start_us(const struct kinfo_proc *info) {
+    struct timeval start = info->kp_proc.p_starttime;
+    return (uint64_t)start.tv_sec * 1000000u + (uint64_t)start.tv_usec;
+}
 
 bool proc_read(pid_t pid, struct usage *out) {
     struct rusage_info_v2 usage;
@@ -81,7 +88,7 @@ bool proc_read(pid_t pid, struct usage *out) {
     *out = (struct usage){
         .pid = pid,
         .parent = info.kp_eproc.e_ppid,
-        .started = usage.ri_proc_start_abstime,
+        .started = start_us(&info),
         .zombie = info.kp_proc.p_stat == SZOMB,
         .discards = info.kp_proc.p_flag & P_NOCLDWAIT,
         .own_ns = own * timebase.numer / timebase.denom,
@@ -96,4 +103,9 @@ bool proc_read(pid_t pid, struct usage *out) {
 bool proc_running(pid_t pid) {
     struct kinfo_proc info;
     return process(pid, &info) && info.kp_proc.p_stat != SZOMB;
+}
+
+bool proc_exists(pid_t pid, uint64_t started) {
+    struct kinfo_proc info;
+    return process(pid, &info) && start_us(&info) == started;
 }

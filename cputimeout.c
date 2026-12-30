@@ -182,6 +182,16 @@ static bool any_running(const struct pids *listed) {
     return false;
 }
 
+/* Kills each of [listed]; true when one had not been killed before. */
+static bool kill_each(const struct pids *listed, struct pids *killed) {
+    bool found_new = false;
+    for (size_t i = 0; i < listed->len; i++) {
+        kill(listed->at[i], SIGKILL);
+        found_new = pids_add(killed, listed->at[i]) || found_new;
+    }
+    return found_new;
+}
+
 /* Kills, one by one, everything the command left or still runs, and reaps the
    command.  Never the group as a whole: this process is in it. */
 static void stop(struct command *command) {
@@ -189,12 +199,11 @@ static void stop(struct command *command) {
     /* Done when a round finds nothing running and nothing new, and its list is
        empty or was taken after all had been seen to end. */
     for (bool quiet_before = false;;) {
-        proc_list_stop(&live);
-        bool found_new = false;
-        for (size_t i = 0; i < live.len; i++) {
-            kill(live.at[i], SIGKILL);
-            found_new = pids_add(&killed, live.at[i]) || found_new;
-        }
+        proc_list(&live);
+        bool found_new = kill_each(&live, &killed);
+        /* looked for after those kills, which it must not delay */
+        proc_add_group(&live);
+        found_new = kill_each(&live, &killed) || found_new;
         bool quiet = reap(command) && !any_running(&live);
         if (quiet && !found_new && (quiet_before || !live.len))
             break;

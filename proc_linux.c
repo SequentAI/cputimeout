@@ -95,13 +95,9 @@ bool proc_read(pid_t pid, struct usage *out) {
     return true;
 }
 
-/* The descendants and, once none is listed, any other member of the group,
-   which the caller may have put there.  Finding those means going through all
-   of /proc, which must not delay the kill of the descendants. */
-void proc_list_stop(struct pids *out) {
-    proc_list(out);
-    if (out->len)
-        return;
+/* Those the caller may have put there.  Finding them means going through all
+   of /proc. */
+void proc_add_group(struct pids *out) {
     DIR *proc = opendir("/proc");
     if (!proc)
         abort();
@@ -116,4 +112,9 @@ void proc_list_stop(struct pids *out) {
 bool proc_running(pid_t pid) {
     struct stat_fields stat;
     return read_stat(pid, &stat) && stat.state != 'Z' && stat.state != 'X';
+}
+
+bool proc_exists(pid_t pid, uint64_t started) {
+    struct stat_fields stat;
+    return read_stat(pid, &stat) && stat.started == started;
 }

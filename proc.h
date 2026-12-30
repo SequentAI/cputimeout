@@ -33,12 +33,13 @@ static inline bool pids_add(struct pids *pids, pid_t pid) {
     return true;
 }
 
-/* How often the processes are read.  macOS reports too little of a reaped
-   child to make up for a longer wait. */
+/* How often the processes are read, and how the systems differ in what is
+   counted: macOS reports too little of a reaped child to make up for a longer
+   wait, and may add one to its figure twice; on Linux the orphans come here. */
 #ifdef __APPLE__
-enum { POLL_MS = 5 };
+enum { POLL_MS = 5, ORPHANS_COME_HERE = 0, FIGURES_MAY_DOUBLE = 1 };
 #else
-enum { POLL_MS = 20 };
+enum { POLL_MS = 20, ORPHANS_COME_HERE = 1, FIGURES_MAY_DOUBLE = 0 };
 #endif
 
 /* What the system says of one process. */
@@ -62,8 +63,9 @@ const char *proc_init(void);
    its children. */
 void proc_list(struct pids *out);
 
-/* Replaces [out] with the processes a stop has to end. */
-void proc_list_stop(struct pids *out);
+/* Adds to [out] the other members of this process's group that proc_list does
+   not give. */
+void proc_add_group(struct pids *out);
 
 /* Fills [out] for [pid], ended but unreaped ones included; false when it is
    gone. */
@@ -71,6 +73,10 @@ bool proc_read(pid_t pid, struct usage *out);
 
 /* Whether [pid] has not ended, whoever it belongs to. */
 bool proc_running(pid_t pid);
+
+/* Whether the process with [pid] that started at [started] has not been
+   reaped. */
+bool proc_exists(pid_t pid, uint64_t started);
 
 /* count.c: the CPU time, in ns, that the processes of [listed] used themselves
    plus that of the children they have reaped. */

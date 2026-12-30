@@ -209,12 +209,19 @@ class CpuStop(Case):
     def test_beside_a_child_that_discards_its_own(self) -> None:
         self.check("discards_beside", 1000, 50, 0)
 
+    def test_reaped_by_wrappers_that_end(self) -> None:
+        self.check("wrapped", 1000, 50, 0)
+
+    def test_after_a_child_that_discarded_its_own(self) -> None:
+        self.check("discards_then_short", 500, 50 if LINUX else 550, 0)
+
 
 class Count(Case):
     def test_never_exceeds_what_wait4_gives(self) -> None:
         for shape, limit_ms in (
             ("fork_reap_and_exit", FAR),
             ("fork_reap", 1000),
+            ("wrapped", 1000),
             ("orphan", 1000),
             ("zombie", 1000),
             ("unreaped", 1000),
@@ -274,9 +281,13 @@ class Ending(Case):
         self.assertEqual((status.why, status.kind, status.value), ("exited", "exit", 0))
 
     def test_briefly_discarded_child_counts_once(self) -> None:
-        tree = self.tree("discards_briefly")
-        status, _ = Run(tree.command, cpu_ms=500).finish()
-        self.assertEqual((status.why, status.kind, status.value), ("exited", "exit", 0))
+        for shape in ("discards_briefly", "discards_nested"):
+            with self.subTest(shape=shape):
+                tree = self.tree(shape)
+                status, _ = Run(tree.command, cpu_ms=500).finish()
+                self.assertEqual(
+                    (status.why, status.kind, status.value), ("exited", "exit", 0)
+                )
 
     def test_stops_others_in_the_group(self) -> None:
         # not one of the command's: the caller's own, put in the group
@@ -290,7 +301,11 @@ class Ending(Case):
         os.environ.get("GITHUB_ACTIONS"), "needs a CI runner's passwordless sudo"
     )
     def test_waits_for_what_it_cannot_kill(self) -> None:
-        run = Run(["sh", "-c", "sudo -n sleep 2 & sleep 0.5"])
+        run = Run(["sh", "-c", "sudo -n sleep 2 & sleep 0.5"], own_session=False)
+        # the rest of the group is stopped while it waits
+        other = subprocess.Popen(["sleep", "30"], process_group=run.process.pid)
+        self.addCleanup(other.kill)
+        self.assertEqual(other.wait(timeout=1.5), -signal.SIGKILL)
         self.assertEqual(run.finish()[0].why, "exited")
         self.assertGreaterEqual(time.monotonic() - run.started, 1.9)
 

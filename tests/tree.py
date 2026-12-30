@@ -4,6 +4,7 @@ Each process keeps its pid and the CPU it has used in its own slot of the
 shared file SLOTS, so a test can tell what the tree really used up to the
 moment it was killed."""
 
+import contextlib
 import itertools
 import mmap
 import os
@@ -68,6 +69,18 @@ def short_workers(slots: Slots) -> None:
     fork_reap(slots, 0.01)
 
 
+def reap_one(slots: Slots, slot: int) -> None:
+    os.waitpid(fork(partial(spin, slots, slot, 0.1)), 0)
+
+
+def wrapped(slots: Slots) -> None:
+    """Each child that computes is reaped by a wrapper that then ends."""
+    for slot in itertools.count(1):
+        # the wrapper's total, its child's included, replaces the child's record
+        slots.reap(slot, fork(partial(reap_one, slots, slot)))
+        slots.record(0)
+
+
 def fork_reap_and_exit(slots: Slots) -> None:
     for slot in (1, 2, 3):
         slots.reap(slot, fork(partial(spin, slots, slot, 0.1)))
@@ -123,24 +136,50 @@ def discards_beside(slots: Slots) -> None:
     fork_reap(slots)
 
 
-def discards_briefly(slots: Slots) -> None:
-    """A parent discards only the moment in which its child ends."""
+def ends_discarded(body: Callable[[], None]) -> None:
+    """Runs [body] in a child and discards it, but only for the moment in which
+    it ends."""
     done, computing = os.pipe()
     ending, end = os.pipe()
 
     def child() -> None:
-        spin(slots, 1, 0.3)
+        body()
         os.write(computing, b"x")
         os.read(ending, 1)
 
-    fork(child)
+    pid = fork(child)
     os.close(computing)
     os.read(done, 1)
     signal.signal(signal.SIGCHLD, signal.SIG_IGN)
     os.write(end, b"x")
-    os.read(done, 1)  # at the end of the child
+    # its descriptors close before the system looks whether it is discarded
+    with contextlib.suppress(ProcessLookupError):
+        while True:
+            os.kill(pid, 0)
+            time.sleep(0.001)
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+
+
+def discards_briefly(slots: Slots) -> None:
+    ends_discarded(partial(spin, slots, 1, 0.3))
     time.sleep(0.5)
+
+
+def discards_nested(slots: Slots) -> None:
+    """Two processes, one below the other, each discard their child briefly."""
+    ends_discarded(partial(ends_discarded, partial(spin, slots, 1, 0.3)))
+    time.sleep(0.5)
+
+
+def discards_then_short(slots: Slots) -> None:
+    """Short children after a child that discarded has ended."""
+
+    def discarder() -> None:
+        signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+        time.sleep(0.1)
+
+    slots.reap(SLOTS - 1, fork(discarder))
+    short_workers(slots)
 
 
 def four(slots: Slots) -> None:
@@ -181,12 +220,15 @@ SHAPES = {
         fork_reap,
         fork_reap_and_exit,
         short_workers,
+        wrapped,
         orphan,
         zombie,
         unreaped,
         discarded,
         discards_beside,
         discards_briefly,
+        discards_nested,
+        discards_then_short,
         four,
         twice,
         escape,

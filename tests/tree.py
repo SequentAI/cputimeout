@@ -28,7 +28,10 @@ class Slots:
         self.put(slot, os.getpid(), time.process_time_ns())
 
     def put(self, slot: int, pid: int, ns: int) -> None:
-        SLOT.pack_into(self.memory, slot * SLOT.size, pid, ns)
+        # in one copy: pack_into zeroes the slot first, and a process killed
+        # between the two loses what it had recorded
+        at = slot * SLOT.size
+        self.memory[at : at + SLOT.size] = SLOT.pack(pid, ns)
 
     def reap(self, slot: int, pid: int) -> None:
         """Reaps [pid] and records all it used, its exit included."""

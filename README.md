@@ -86,6 +86,7 @@ makes a stop later, since `cputimeout` waits for a processor too.
 - macOS: a tree of many processes that each live only a few milliseconds can
   run past the CPU limit, up to the wall limit. So can one on Linux if whoever
   reaps them ignores `SIGCHLD`.
-- macOS: the processes that left the group are killed one by one, after a check
-  of their start time. That could in principle hit a reused process ID, if the
-  system went through all its IDs between the check and the signal.
+- macOS: at a stop, processes are killed one by one: those that left the group
+  after a check of their start time, the group's members right after listing
+  them. Either could in principle hit a reused process ID, if the system went
+  through all its IDs in between.

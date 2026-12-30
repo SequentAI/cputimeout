@@ -6,12 +6,16 @@
 #include <stdbool.h>
 #include <sys/proc_info.h>
 #include <sys/resource.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "platform.h"
 
 /* more than a system can have processes */
 #define MAX_PIDS 100000
+/* at 1 ms each, far longer than killed processes take to leave the listing */
+#define MAX_PASSES 1000
 
 static mach_timebase_info_data_t timebase;
 static pid_t listed[MAX_PIDS];
@@ -34,29 +38,40 @@ static uint64_t start_of(const struct proc_bsdinfo *info)
     return info->pbi_start_tvsec * 1000000 + info->pbi_start_tvusec;
 }
 
-static void add_listed(struct pid_list *list, int count)
+static void add_listed(struct pid_list *list, int count, pid_t parent)
 {
     for (int i = 0; i < count; i++)
-        pid_list_add(list, listed[i]);
+        pid_list_add(list, listed[i], parent);
 }
 
 /* Visits the queued processes and, through the queue, their descendants. */
 static void walk(struct table *table, struct pid_list *queue)
 {
     for (size_t i = 0; i < queue->n; i++) {
-        pid_t pid = queue->pids[i];
+        pid_t pid = queue->items[i].pid;
         struct proc_bsdinfo info;
-        if (pid == getpid() || !read_info(pid, &info))
+        /* a listed pid may since have gone to an unrelated process */
+        if (pid == getpid() || !read_info(pid, &info) ||
+            ((pid_t)info.pbi_ppid != queue->items[i].parent &&
+             (pid_t)info.pbi_pgid != getpid()))
             continue;
         struct seen *entry = table_visit(table, pid, start_of(&info));
         if (!entry)
             continue;
         struct rusage_info_v2 usage;
+        bool used = proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&usage) == 0;
+        size_t queued = queue->n;
+        add_listed(queue, proc_listchildpids(pid, listed, sizeof listed), pid);
+        /* the usage and the children are looked up by pid too */
+        struct proc_bsdinfo after;
+        if (!read_info(pid, &after) || start_of(&after) != start_of(&info)) {
+            queue->n = queued;
+            continue;
+        }
         /* in the machine's time units, not nanoseconds */
-        if (proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&usage) == 0)
+        if (used)
             entry->own_ns = (usage.ri_user_time + usage.ri_system_time) * timebase.numer /
                             timebase.denom;
-        add_listed(queue, proc_listchildpids(pid, listed, sizeof listed));
     }
 }
 
@@ -65,8 +80,8 @@ uint64_t platform_read(struct table *table)
     static struct pid_list queue;
     table->reading++;
     queue.n = 0;
-    add_listed(&queue, proc_listpgrppids(getpid(), listed, sizeof listed));
-    add_listed(&queue, proc_listchildpids(getpid(), listed, sizeof listed));
+    add_listed(&queue, proc_listpgrppids(getpid(), listed, sizeof listed), 0);
+    add_listed(&queue, proc_listchildpids(getpid(), listed, sizeof listed), getpid());
     walk(table, &queue);
     /* processes seen earlier that left the group and lost their parent */
     for (size_t i = 0; i < table->n; i++) {
@@ -76,13 +91,35 @@ uint64_t platform_read(struct table *table)
             start_of(&info) != entry.start)
             continue;
         queue.n = 0;
-        pid_list_add(&queue, entry.pid);
+        pid_list_add(&queue, entry.pid, (pid_t)info.pbi_ppid);
         walk(table, &queue);
     }
     return 0;
 }
 
-/* Kills what left the group; the group itself gets one signal at the end. */
+/* XNU signals a group's members one by one, from a list that a child forked
+   meanwhile isn't on: kill them until only this process is listed. */
+void platform_empty_group(void)
+{
+    bool found = true;
+    /* bounded: a zombie whose parent is outside the group stays listed */
+    for (int pass = 0; found && pass < MAX_PASSES; pass++) {
+        found = false;
+        int count = proc_listpgrppids(getpid(), listed, sizeof listed);
+        for (int i = 0; i < count; i++) {
+            if (listed[i] == getpid())
+                continue;
+            kill(listed[i], SIGKILL);
+            found = true;
+        }
+        /* the command's zombie is this process's to reap */
+        waitpid(-1, NULL, WNOHANG);
+        if (found)
+            nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL);
+    }
+}
+
+/* Kills what left the group, then the group's other members. */
 void platform_clear(struct table *table)
 {
     platform_read(table);
@@ -93,6 +130,7 @@ void platform_clear(struct table *table)
             (pid_t)info.pbi_pgid != getpid())
             kill(entry.pid, SIGKILL);
     }
+    platform_empty_group();
 }
 
 void platform_leave(void)

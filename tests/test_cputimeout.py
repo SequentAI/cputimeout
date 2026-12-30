@@ -1,5 +1,6 @@
 """Tests of the built program on the process trees of tests/tree.c."""
 
+import contextlib
 import ctypes
 import os
 import select
@@ -131,6 +132,12 @@ def started(
             yield run
         finally:
             if process.returncode is None:
+                # first let the program stop what has left its group
+                if run.caller >= 0:
+                    os.close(run.caller)
+                    run.caller = -1
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=10)
                 kill_group(process.pid)
                 process.wait()
             for fd in (run.caller, status_r, life_r):
@@ -247,6 +254,9 @@ class StatusLine(unittest.TestCase):
 
     def test_death_by_signal(self) -> None:
         self.assertEqual(self.line_of(*tree("signal", "15")), "exited signal 15\n")
+
+    def test_a_stopped_command_has_not_exited(self) -> None:
+        self.assertEqual(self.line_of(*tree("traced"), wall_ms=500), "wall-limit\n")
 
     def test_a_command_that_cannot_start(self) -> None:
         self.assertEqual(self.line_of("/nonexistent"), "not-started 2\n")

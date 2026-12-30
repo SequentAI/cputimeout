@@ -45,8 +45,10 @@ static bool command_started;
 _Noreturn void fail(const char *what)
 {
     fprintf(stderr, "cputimeout: %s: %s\n", what, strerror(errno));
-    if (command_started)
+    if (command_started) {
+        platform_empty_group();
         kill(0, SIGKILL);
+    }
     exit(1);
 }
 
@@ -142,7 +144,8 @@ static bool reap(pid_t command, int *command_status)
     int status;
     pid_t pid;
     while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
-        if (pid == command) {
+        /* a traced child is reported when it merely stops, too */
+        if (pid == command && (WIFEXITED(status) || WIFSIGNALED(status))) {
             *command_status = status;
             ended = true;
         }

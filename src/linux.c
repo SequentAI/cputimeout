@@ -19,6 +19,7 @@
 
 struct proc_stat {
     char state;
+    pid_t parent;
     pid_t pgrp;
     uint64_t reaped_ticks;
     uint64_t start;
@@ -85,12 +86,13 @@ static bool read_stat(pid_t pid, struct proc_stat *stat)
     const char *rest = strrchr(text, ')');
     long user, system;
     unsigned long long start;
-    int pgrp;
+    int parent, pgrp;
     if (!rest || sscanf(rest + 1,
-                        " %c %*d %d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %ld %ld %*d %*d "
+                        " %c %d %d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %ld %ld %*d %*d "
                         "%*d %*d %llu",
-                        &stat->state, &pgrp, &user, &system, &start) != 5)
+                        &stat->state, &parent, &pgrp, &user, &system, &start) != 6)
         fail(path);
+    stat->parent = parent;
     stat->pgrp = pgrp;
     stat->reaped_ticks = (uint64_t)user + (uint64_t)system;
     stat->start = start;
@@ -122,7 +124,7 @@ static void add_children(struct pid_list *list, pid_t pid)
         }
         int child;
         while (fscanf(file, "%d", &child) == 1)
-            pid_list_add(list, child);
+            pid_list_add(list, child, pid);
         fclose(file);
     }
     closedir(threads);
@@ -155,19 +157,28 @@ uint64_t platform_read(struct table *table)
     queue.n = 0;
     add_children(&queue, getpid());
     for (size_t i = 0; i < queue.n; i++) {
-        pid_t pid = queue.pids[i];
+        pid_t pid = queue.items[i].pid;
         struct proc_stat stat;
-        if (!read_stat(pid, &stat))
+        /* a listed pid may since have gone to an unrelated process */
+        if (!read_stat(pid, &stat) ||
+            (stat.parent != queue.items[i].parent && stat.parent != getpid()))
             continue;
         struct seen *entry = table_visit(table, pid, stat.start);
         uint64_t own;
         if (!entry || !read_own_cpu(pid, &own))
             continue;
+        size_t queued = queue.n;
+        add_children(&queue, pid);
+        /* the clock and the children are looked up by pid too */
+        struct proc_stat after;
+        if (!read_stat(pid, &after) || after.start != stat.start) {
+            queue.n = queued;
+            continue;
+        }
         entry->own_ns = own;
         /* X: a parent is reaping it, and may already hold its time */
         if (stat.state != 'X')
             sum += own + stat.reaped_ticks * tick_ns;
-        add_children(&queue, pid);
     }
     return sum;
 }
@@ -216,6 +227,11 @@ static bool kill_group(void)
     }
     closedir(processes);
     return killed;
+}
+
+/* The kernel signals every member of a group at once, forks included. */
+void platform_empty_group(void)
+{
 }
 
 void platform_clear(struct table *table)

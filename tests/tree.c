@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/ptrace.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -269,6 +270,13 @@ int main(int argc, char **argv)
         return atoi(arg);
     if (!strcmp(mode, "signal"))
         return raise(atoi(arg));
+    /* stops as a traced process: its parent is told, though it hasn't ended */
+    if (!strcmp(mode, "traced")) {
+        if (ptrace(PT_TRACE_ME, 0, 0, 0) != 0)
+            die("ptrace");
+        raise(SIGSTOP);
+        sleep_on();
+    }
     if (!strcmp(mode, "four")) {
         for (int i = 0; i < 3; i++)
             if (spawn() == 0)

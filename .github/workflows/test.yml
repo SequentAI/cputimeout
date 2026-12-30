@@ -1,0 +1,27 @@
+name: test
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  push:
+    branches: [master]
+
+jobs:
+  test:
+    # runs once a pull request is no longer a draft
+    if: github.event_name == 'push' || !github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test CC="cc -Werror"
+      - name: a build from a source archive says its commit
+        run: |
+          mkdir "$RUNNER_TEMP/archive"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/archive"
+          make -C "$RUNNER_TEMP/archive" cputimeout
+          test "$("$RUNNER_TEMP/archive/cputimeout" --version)" = "cputimeout $(git rev-parse HEAD)"
